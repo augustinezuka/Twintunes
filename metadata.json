@@ -1,0 +1,6 @@
+{
+  "name": "Resonance",
+  "description": "Local music player with direct audio output routing, system output switching, and local Wi-Fi sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
