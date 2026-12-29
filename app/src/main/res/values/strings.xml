@@ -119,5 +119,7 @@
     <string name="playing_next">Playing next</string>
     <string name="added_to_playlist">Added to %1$s</string>
     <string name="imported_tracks_count">Added %1$d audio file(s)</string>
+    <string name="playback_error_generic">Couldn\'t play this track: %1$s</string>
+    <string name="playback_error_unknown">unsupported or inaccessible audio file</string>
 </resources>
 

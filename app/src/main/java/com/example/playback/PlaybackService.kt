@@ -1,12 +1,17 @@
 package com.example.playback
 
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Process
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -66,6 +71,11 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             pushShareSnapshot()
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "ExoPlayer error (${error.errorCodeName}): ${error.message}", error)
+            pushShareSnapshot()
+        }
     }
 
     override fun onCreate() {
@@ -121,6 +131,34 @@ class PlaybackService : MediaSessionService() {
                     .setAvailableSessionCommands(sessionCommands)
                     .setAvailablePlayerCommands(base.availablePlayerCommands)
                     .build()
+            }
+
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>,
+            ): ListenableFuture<MutableList<MediaItem>> {
+                val isOwnApp = controller.uid == Process.myUid()
+                val resolved = mediaItems.map { item ->
+                    if (item.localConfiguration?.uri != null || !isOwnApp) {
+                        item
+                    } else {
+                        val uri = item.requestMetadata.mediaUri
+                            ?: item.mediaMetadata.extras?.getString(EXTRA_CONTENT_URI)?.let(Uri::parse)
+                        if (uri != null &&
+                            (uri.scheme == ContentResolver.SCHEME_CONTENT ||
+                                uri.scheme == ContentResolver.SCHEME_FILE)
+                        ) {
+                            item.buildUpon()
+                                .setUri(uri)
+                                .build()
+                        } else {
+                            Log.w(TAG, "Unable to resolve playable URI for mediaId=${item.mediaId}")
+                            item
+                        }
+                    }
+                }.toMutableList()
+                return Futures.immediateFuture(resolved)
             }
 
             override fun onCustomCommand(
@@ -215,6 +253,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "PlaybackService"
         const val ACTION_SET_PREFERRED_DEVICE = "com.example.playback.SET_PREFERRED_DEVICE"
         const val EXTRA_DEVICE_ID = "device_id"
         const val DEVICE_ID_DEFAULT = -1

@@ -4,10 +4,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -18,8 +20,11 @@ import com.example.data.model.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -51,9 +56,13 @@ class PlaybackController(
     )
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
+
     private var controller: MediaController? = null
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var progressJob: Job? = null
+    private var pendingAction: ((MediaController) -> Unit)? = null
 
     private val trackById = java.util.concurrent.ConcurrentHashMap<String, AudioTrack>()
 
@@ -72,6 +81,13 @@ class PlaybackController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            syncFromController()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "Playback error (${error.errorCodeName}): ${error.message}", error)
+            val detail = error.errorCodeName.ifBlank { error.localizedMessage.orEmpty() }
+            _errors.tryEmit(detail)
             syncFromController()
         }
 
@@ -98,19 +114,42 @@ class PlaybackController(
         controllerFuture = future
         future.addListener(
             {
-                runCatching { future.get() }.onSuccess { mc ->
-                    controller = mc
-                    mc.addListener(playerListener)
-                    syncFromController()
-                    if (mc.isPlaying) startProgressTicker()
-                }
+                runCatching { future.get() }
+                    .onSuccess { mc ->
+                        controller = mc
+                        mc.addListener(playerListener)
+                        val action = pendingAction
+                        pendingAction = null
+                        if (action != null) {
+                            action(mc)
+                        }
+                        syncFromController()
+                        if (mc.isPlaying) startProgressTicker()
+                    }
+                    .onFailure { throwable ->
+                        Log.e(TAG, "Failed to connect MediaController", throwable)
+                        controllerFuture = null
+                        pendingAction = null
+                        _errors.tryEmit(throwable.localizedMessage.orEmpty())
+                    }
             },
             ContextCompat.getMainExecutor(context),
         )
     }
 
+    private fun withController(action: (MediaController) -> Unit) {
+        val mc = controller
+        if (mc != null) {
+            action(mc)
+        } else {
+            pendingAction = action
+            connect()
+        }
+    }
+
     fun disconnect() {
         stopProgressTicker()
+        pendingAction = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
@@ -122,36 +161,43 @@ class PlaybackController(
     }
 
     fun playTracks(tracks: List<AudioTrack>, startIndex: Int = 0) {
-        val mc = controller ?: return
         if (tracks.isEmpty()) return
         indexKnownTracks(tracks)
         val safeIndex = startIndex.coerceIn(tracks.indices)
         val mediaItems = tracks.map { it.toMediaItem() }
-        mc.setMediaItems(mediaItems, safeIndex, 0L)
-        mc.prepare()
-        mc.play()
-        syncFromController()
+        withController { mc ->
+            mc.setMediaItems(mediaItems, safeIndex, 0L)
+            mc.prepare()
+            mc.play()
+            syncFromController()
+        }
     }
 
     fun shuffleAndPlay(tracks: List<AudioTrack>) {
-        val mc = controller ?: return
         if (tracks.isEmpty()) return
         indexKnownTracks(tracks)
         val shuffled = tracks.shuffled()
-        mc.shuffleModeEnabled = true
-        prefs.shuffleEnabled = true
-        mc.setMediaItems(shuffled.map { it.toMediaItem() }, 0, 0L)
-        mc.prepare()
-        mc.play()
-        syncFromController()
+        val mediaItems = shuffled.map { it.toMediaItem() }
+        withController { mc ->
+            mc.shuffleModeEnabled = true
+            prefs.shuffleEnabled = true
+            mc.setMediaItems(mediaItems, 0, 0L)
+            mc.prepare()
+            mc.play()
+            syncFromController()
+        }
     }
 
     fun playQueueIndex(index: Int) {
-        val mc = controller ?: return
-        if (index !in 0 until mc.mediaItemCount) return
-        mc.seekTo(index, 0L)
-        mc.play()
-        syncFromController()
+        withController { mc ->
+            if (index !in 0 until mc.mediaItemCount) return@withController
+            mc.seekTo(index, 0L)
+            if (mc.playbackState == Player.STATE_IDLE) {
+                mc.prepare()
+            }
+            mc.play()
+            syncFromController()
+        }
     }
 
     fun playNext(track: AudioTrack) {
@@ -201,16 +247,19 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        val mc = controller ?: return
-        if (mc.isPlaying) {
-            mc.pause()
-        } else {
-            if (mc.playbackState == Player.STATE_ENDED) {
-                mc.seekTo(0L)
+        withController { mc ->
+            if (mc.isPlaying) {
+                mc.pause()
+            } else {
+                if (mc.playbackState == Player.STATE_IDLE) {
+                    mc.prepare()
+                } else if (mc.playbackState == Player.STATE_ENDED) {
+                    mc.seekTo(0L)
+                }
+                mc.play()
             }
-            mc.play()
+            syncFromController()
         }
-        syncFromController()
     }
 
     fun skipNext() {
@@ -334,6 +383,7 @@ class PlaybackController(
     }
 
     private fun AudioTrack.toMediaItem(): MediaItem {
+        val uri = Uri.parse(contentUri)
         val extras = Bundle().apply {
             putString(PlaybackService.EXTRA_CONTENT_URI, contentUri)
             putString(PlaybackService.EXTRA_MIME_TYPE, mimeType)
@@ -345,12 +395,16 @@ class PlaybackController(
             .setArtist(artist)
             .setAlbumTitle(album)
             .setArtworkUri(albumArtUri?.let(Uri::parse))
+            .setDurationMs(durationMs.takeIf { it > 0L })
             .setExtras(extras)
+            .build()
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(uri)
             .build()
         return MediaItem.Builder()
             .setMediaId(id)
-            .setUri(Uri.parse(contentUri))
-            .setMimeType(mimeType)
+            .setUri(uri)
+            .setRequestMetadata(requestMetadata)
             .setMediaMetadata(metadata)
             .build()
     }
@@ -374,5 +428,9 @@ class PlaybackController(
                 ?: localConfiguration?.mimeType
                 ?: "audio/mpeg",
         )
+    }
+
+    companion object {
+        private const val TAG = "PlaybackController"
     }
 }

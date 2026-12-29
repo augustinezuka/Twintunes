@@ -242,6 +242,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         audioOutputManager.startMonitoring()
         playbackController.connect()
+        viewModelScope.launch {
+            playbackController.errors.collect { detail ->
+                val app = getApplication<Application>()
+                val reason = detail.ifBlank { app.getString(R.string.playback_error_unknown) }
+                _messages.tryEmit(app.getString(R.string.playback_error_generic, reason))
+            }
+        }
     }
 
     override fun onCleared() {
