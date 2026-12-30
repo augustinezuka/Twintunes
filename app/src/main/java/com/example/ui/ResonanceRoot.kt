@@ -7,11 +7,18 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -149,6 +156,7 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
                                 outputState = outputState,
+                                syncedSpeakerCount = if (wifiShareState.isRunning) wifiShareState.listenerCount else 0,
                                 onOpenNowPlaying = viewModel::openNowPlaying,
                                 onOpenOutputSheet = viewModel::openOutputSheet,
                                 onTogglePlayPause = viewModel::togglePlayPause,
@@ -186,7 +194,18 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                 .widthIn(max = 840.dp),
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
-                                when (uiState.selectedTab) {
+                                AnimatedContent(
+                                    targetState = uiState.selectedTab,
+                                    transitionSpec = {
+                                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                        (fadeIn(tween(240)) + slideInHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                        ) { it / 8 * dir }) togetherWith
+                                            (fadeOut(tween(170)) + slideOutHorizontally { -it / 10 * dir })
+                                    },
+                                    label = "tabTransition",
+                                ) { tab ->
+                                    when (tab) {
                                     LibraryTab.LIBRARY -> LibraryScreen(
                                         uiState = uiState,
                                         playbackState = playbackState,
@@ -256,6 +275,7 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                             viewModel.openCreatePlaylistDialog(fromQueue = true)
                                         },
                                     )
+                                    }
                                 }
                             }
 
@@ -263,6 +283,7 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                 MiniPlayerBar(
                                     playbackState = playbackState,
                                     outputState = outputState,
+                                    syncedSpeakerCount = if (wifiShareState.isRunning) wifiShareState.listenerCount else 0,
                                     onOpenNowPlaying = viewModel::openNowPlaying,
                                     onOpenOutputSheet = viewModel::openOutputSheet,
                                     onTogglePlayPause = viewModel::togglePlayPause,
@@ -278,14 +299,19 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
         // Full-screen Now Playing overlay
         AnimatedVisibility(
             visible = uiState.showNowPlaying && playbackState.currentTrack != null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+            ) { it } + fadeIn(tween(220)),
+            exit = slideOutVertically(
+                animationSpec = tween(240),
+            ) { it } + fadeOut(tween(180)),
         ) {
             val isFav = playbackState.currentTrack?.id in uiState.favoriteTrackIds
             NowPlayingScreen(
                 playbackState = playbackState,
                 outputState = outputState,
                 isFavorite = isFav,
+                syncedSpeakerCount = if (wifiShareState.isRunning) wifiShareState.listenerCount else 0,
                 onClose = viewModel::closeNowPlaying,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipNext = viewModel::skipNext,
@@ -300,6 +326,7 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                 onOpenOutputSheet = viewModel::openOutputSheet,
                 onOpenQueue = { viewModel.selectTab(LibraryTab.QUEUE) },
                 onAddToPlaylist = viewModel::openPlaylistPickerForTrack,
+                onShareTrack = viewModel::shareAudioTrack,
             )
         }
 

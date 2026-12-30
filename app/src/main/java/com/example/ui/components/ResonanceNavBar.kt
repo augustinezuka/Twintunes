@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.LibraryTab
-import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SpaceMono
 
 data class NavTabItem(
     val tab: LibraryTab,
@@ -309,7 +309,7 @@ private fun TabCountBadge(
     ) {
         Text(
             text = label,
-            fontFamily = JetBrainsMono,
+            fontFamily = SpaceMono,
             fontSize = 9.sp,
             lineHeight = 11.sp,
             fontWeight = FontWeight.Bold,

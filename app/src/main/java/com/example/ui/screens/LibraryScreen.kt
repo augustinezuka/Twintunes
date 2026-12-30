@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -124,8 +131,16 @@ fun LibraryScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (uiState.selectionMode) {
-            SelectionHeader(
+        AnimatedContent(
+            targetState = uiState.selectionMode,
+            transitionSpec = {
+                (fadeIn(tween(200)) + slideInVertically { -it / 4 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically { -it / 4 })
+            },
+            label = "headerToggle",
+        ) { inSelection ->
+            if (inSelection) {
+                SelectionHeader(
                 selectedCount = uiState.selectedTrackIds.size,
                 allSelected = uiState.filteredTracks.isNotEmpty() &&
                     uiState.selectedTrackIds.size >= uiState.filteredTracks.size,
@@ -229,6 +244,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
 
         val showEmptyPermissionState = !uiState.hasAudioPermission && uiState.allTracks.isEmpty()
@@ -542,6 +558,7 @@ fun LibraryScreen(
                             onShareTrack = { onShareTrack(track) },
                             onShowDetails = { onShowTrackDetails(track) },
                             onDeleteTrack = { onDeleteTrack(track) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }

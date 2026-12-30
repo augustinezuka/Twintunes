@@ -549,6 +549,7 @@ private fun PlaylistDetailView(
                         onShareTrack = { onShareTrack(track) },
                         onShowDetails = { onShowTrackDetails(track) },
                         onDeleteTrack = { onDeleteTrack(track) },
+                        modifier = Modifier.animateItem(),
                         extraMenuItem = onRemoveTrack?.let { remove ->
                             { dismiss ->
                                 DropdownMenuItem(

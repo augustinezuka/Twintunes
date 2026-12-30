@@ -187,6 +187,7 @@ fun QueueScreen(
                         onPlayNext = {},
                         onAddToQueue = {},
                         onAddToPlaylist = {},
+                        modifier = Modifier.animateItem(),
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (offset > 0) {

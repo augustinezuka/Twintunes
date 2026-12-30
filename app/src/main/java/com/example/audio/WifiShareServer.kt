@@ -23,6 +23,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 @Immutable
+data class PartyListener(
+    val id: String,
+    val name: String,
+    val delayOffsetMs: Int,
+    val lastSeenMs: Long,
+)
+
+@Immutable
 data class SharedTrackSnapshot(
     val trackId: String,
     val contentUri: String,
@@ -32,6 +40,7 @@ data class SharedTrackSnapshot(
     val positionMs: Long,
     val isPlaying: Boolean,
     val mimeType: String,
+    val albumArtUri: String? = null,
     val capturedAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -40,6 +49,7 @@ data class WifiShareState(
     val isRunning: Boolean = false,
     val shareUrl: String? = null,
     val listenerCount: Int = 0,
+    val listeners: List<PartyListener> = emptyList(),
     val error: Boolean = false,
 )
 
@@ -60,7 +70,7 @@ class WifiShareServer(private val context: Context) {
     @Volatile
     private var running = false
 
-    private val activeListeners = ConcurrentHashMap<String, Long>()
+    private val activeListeners = ConcurrentHashMap<String, PartyListener>()
     private val activeConnections = AtomicInteger(0)
     private val executor = Executors.newCachedThreadPool()
 
@@ -79,9 +89,9 @@ class WifiShareServer(private val context: Context) {
 
         return try {
             val socket = runCatching {
-                ServerSocket(PREFERRED_PORT, 8, InetAddress.getByName("0.0.0.0"))
+                ServerSocket(PREFERRED_PORT, 16, InetAddress.getByName("0.0.0.0"))
             }.getOrElse {
-                ServerSocket(0, 8, InetAddress.getByName("0.0.0.0"))
+                ServerSocket(0, 16, InetAddress.getByName("0.0.0.0"))
             }
             sessionToken = generateToken()
             serverSocket = socket
@@ -93,6 +103,7 @@ class WifiShareServer(private val context: Context) {
                 isRunning = true,
                 shareUrl = url,
                 listenerCount = 0,
+                listeners = emptyList(),
                 error = false,
             )
 
@@ -111,7 +122,13 @@ class WifiShareServer(private val context: Context) {
         val socket = serverSocket
         serverSocket = null
         runCatching { socket?.close() }
-        _state.value = WifiShareState(isRunning = false, shareUrl = null, listenerCount = 0, error = false)
+        _state.value = WifiShareState(
+            isRunning = false,
+            shareUrl = null,
+            listenerCount = 0,
+            listeners = emptyList(),
+            error = false,
+        )
     }
 
     private fun acceptLoop(socket: ServerSocket) {
@@ -184,10 +201,23 @@ class WifiShareServer(private val context: Context) {
             "/api/state" -> {
                 val clientId = query["cid"]?.takeIf { it.length in 4..48 }
                 if (clientId != null) {
-                    activeListeners[clientId] = System.currentTimeMillis()
+                    val existing = activeListeners[clientId]
+                    val rawName = query["name"]?.trim()?.take(28)
+                    val safeName = rawName?.takeIf { it.isNotEmpty() }
+                        ?: existing?.name
+                        ?: "Speaker ${activeListeners.size + 1}"
+                    val delayMs = query["delay"]?.toIntOrNull()?.coerceIn(-300, 300)
+                        ?: existing?.delayOffsetMs
+                        ?: 0
+                    activeListeners[clientId] = PartyListener(
+                        id = clientId,
+                        name = sanitizeLabel(safeName),
+                        delayOffsetMs = delayMs,
+                        lastSeenMs = System.currentTimeMillis(),
+                    )
                     pruneListeners()
                 }
-                val jsonBytes = buildStateJson().toByteArray(Charsets.UTF_8)
+                val jsonBytes = buildStateJson(query["t0"]).toByteArray(Charsets.UTF_8)
                 sendSimpleResponse(
                     out,
                     "200 OK",
@@ -208,10 +238,44 @@ class WifiShareServer(private val context: Context) {
                 streamAudioTrack(out, snapshot, headers["range"], headOnly = method == "HEAD")
             }
 
+            "/api/art" -> {
+                val snapshot = currentSnapshot
+                val artUriStr = snapshot?.albumArtUri
+                if (artUriStr.isNullOrBlank()) {
+                    sendSimpleResponse(out, "404 Not Found", "text/plain", "No artwork".toByteArray())
+                    return
+                }
+                streamArtwork(out, artUriStr, headOnly = method == "HEAD")
+            }
+
             else -> {
                 sendSimpleResponse(out, "404 Not Found", "text/plain", "Not found".toByteArray())
             }
         }
+    }
+
+    private fun streamArtwork(
+        out: BufferedOutputStream,
+        artUriStr: String,
+        headOnly: Boolean,
+    ) {
+        val uri = Uri.parse(artUriStr)
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            sendSimpleResponse(out, "404 Not Found", "text/plain", "Artwork unavailable".toByteArray())
+            return
+        }
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
+        sendSimpleResponse(
+            out = out,
+            status = "200 OK",
+            contentType = mime,
+            body = bytes,
+            extraHeaders = listOf("Cache-Control: max-age=60"),
+            headOnly = headOnly,
+        )
     }
 
     private fun streamAudioTrack(
@@ -295,14 +359,17 @@ class WifiShareServer(private val context: Context) {
         }
     }
 
-    private fun buildStateJson(): String {
+    private fun buildStateJson(t0Echo: String?): String {
         val snap = currentSnapshot
         val now = System.currentTimeMillis()
         val obj = JSONObject()
+        obj.put("serverTimeMs", now)
+        obj.put("listenerCount", activeListeners.size)
+        t0Echo?.toLongOrNull()?.let { obj.put("t0", it) }
+
         if (snap == null) {
             obj.put("hasTrack", false)
             obj.put("isPlaying", false)
-            obj.put("serverTimeMs", now)
         } else {
             val projectedPos = if (snap.isPlaying) {
                 (snap.positionMs + (now - snap.capturedAtMs).coerceAtLeast(0L))
@@ -317,16 +384,26 @@ class WifiShareServer(private val context: Context) {
             obj.put("durationMs", snap.durationMs)
             obj.put("positionMs", projectedPos)
             obj.put("isPlaying", snap.isPlaying)
-            obj.put("serverTimeMs", now)
+            obj.put("hasArt", !snap.albumArtUri.isNullOrBlank())
         }
         return obj.toString()
     }
 
     private fun pruneListeners() {
         val cutoff = System.currentTimeMillis() - LISTENER_STALE_MS
-        activeListeners.entries.removeIf { it.value < cutoff }
-        val count = activeListeners.size
-        _state.update { if (it.listenerCount != count) it.copy(listenerCount = count) else it }
+        activeListeners.entries.removeIf { it.value.lastSeenMs < cutoff }
+        val sorted = activeListeners.values.sortedBy { it.name.lowercase() }
+        _state.update {
+            if (it.listenerCount != sorted.size || it.listeners != sorted) {
+                it.copy(listenerCount = sorted.size, listeners = sorted)
+            } else {
+                it
+            }
+        }
+    }
+
+    private fun sanitizeLabel(raw: String): String {
+        return raw.replace(Regex("[\\r\\n<>]"), "").trim().ifEmpty { "Speaker" }
     }
 
     private fun sendSimpleResponse(
@@ -375,7 +452,7 @@ class WifiShareServer(private val context: Context) {
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width,initial-scale=1" />
-              <title>Resonance — Live Listening</title>
+              <title>Resonance — Party Sync</title>
               <style>
                 * { box-sizing: border-box; }
                 body {
@@ -384,106 +461,209 @@ class WifiShareServer(private val context: Context) {
                   display: flex;
                   align-items: center;
                   justify-content: center;
-                  background: radial-gradient(circle at top, #271b05 0%, #0b0d10 55%);
-                  color: #f1f5f9;
+                  background:
+                    radial-gradient(circle at 25% 15%, rgba(45, 212, 191, 0.22), transparent 45%),
+                    radial-gradient(circle at 80% 85%, rgba(96, 165, 250, 0.18), transparent 45%),
+                    #090E17;
+                  color: #F0F6FC;
                   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                  padding: 24px;
+                  padding: 20px;
                 }
                 .card {
                   width: 100%;
                   max-width: 400px;
-                  background: #13171c;
-                  border: 1px solid #27303c;
+                  background: rgba(16, 23, 37, 0.92);
+                  border: 1px solid rgba(45, 212, 191, 0.22);
                   border-radius: 28px;
-                  padding: 32px 24px;
+                  padding: 24px;
                   text-align: center;
-                  box-shadow: 0 24px 64px rgba(0,0,0,0.45);
+                  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.52);
+                  backdrop-filter: blur(18px);
+                }
+                .top {
+                  display: flex;
+                  justify-content: space-between;
+                  align-items: center;
+                  margin-bottom: 18px;
                 }
                 .badge {
-                  display: inline-block;
+                  display: inline-flex;
+                  align-items: center;
+                  gap: 6px;
                   font-size: 11px;
-                  letter-spacing: 0.12em;
+                  font-weight: 600;
+                  letter-spacing: 0.08em;
                   text-transform: uppercase;
-                  color: #fde68a;
-                  background: #3e2904;
+                  color: #A7F3EB;
+                  background: rgba(45, 212, 191, 0.14);
                   border-radius: 999px;
                   padding: 6px 12px;
-                  margin-bottom: 24px;
                 }
+                .dot {
+                  width: 7px;
+                  height: 7px;
+                  border-radius: 50%;
+                  background: #2DD4BF;
+                  animation: pulse 1.3s ease-in-out infinite;
+                }
+                @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+                .count {
+                  font-size: 12px;
+                  color: #93A4BC;
+                }
+                .artWrap {
+                  width: 196px;
+                  height: 196px;
+                  margin: 0 auto 18px;
+                  border-radius: 22px;
+                  overflow: hidden;
+                  background: #151E30;
+                  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.45);
+                  display: none;
+                }
+                .artWrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
                 h1 {
-                  margin: 0 0 8px;
-                  font-size: 24px;
+                  margin: 0 0 6px;
+                  font-size: 22px;
                   line-height: 1.25;
                 }
                 p.artist {
-                  margin: 0 0 28px;
-                  font-size: 15px;
-                  color: #94a3b8;
+                  margin: 0 0 20px;
+                  font-size: 14px;
+                  color: #93A4BC;
                 }
                 .bar {
                   width: 100%;
-                  height: 6px;
+                  height: 5px;
                   border-radius: 999px;
-                  background: #232a34;
+                  background: #23304A;
                   overflow: hidden;
-                  margin-bottom: 10px;
+                  margin-bottom: 8px;
                 }
                 .fill {
                   height: 100%;
                   width: 0%;
-                  background: #f59e0b;
-                  transition: width 0.35s linear;
+                  background: linear-gradient(90deg, #2DD4BF, #60A5FA);
+                  transition: width 0.3s linear;
                 }
                 .times {
                   display: flex;
                   justify-content: space-between;
-                  font-size: 12px;
-                  color: #94a3b8;
+                  font-size: 11px;
+                  color: #93A4BC;
                   font-variant-numeric: tabular-nums;
-                  margin-bottom: 28px;
+                  margin-bottom: 20px;
                 }
                 button {
                   width: 100%;
                   border: none;
                   border-radius: 16px;
-                  padding: 16px 20px;
-                  font-size: 16px;
-                  font-weight: 600;
+                  padding: 15px 18px;
+                  font-size: 15px;
+                  font-weight: 700;
                   cursor: pointer;
-                  background: #f59e0b;
-                  color: #1d1200;
+                  background: #2DD4BF;
+                  color: #022622;
+                }
+                .panel {
+                  margin-top: 18px;
+                  padding: 14px;
+                  border-radius: 16px;
+                  background: #151E30;
+                  text-align: left;
+                }
+                .fieldLabel {
+                  display: flex;
+                  justify-content: space-between;
+                  font-size: 11px;
+                  color: #93A4BC;
+                  margin-bottom: 6px;
+                  text-transform: uppercase;
+                  letter-spacing: 0.06em;
+                }
+                input[type="text"] {
+                  width: 100%;
+                  background: #090E17;
+                  color: #F0F6FC;
+                  border: 1px solid #23304A;
+                  border-radius: 10px;
+                  padding: 9px 11px;
+                  font-size: 14px;
+                  margin-bottom: 12px;
+                }
+                input[type="range"] {
+                  width: 100%;
+                  accent-color: #2DD4BF;
                 }
                 .status {
-                  margin-top: 16px;
-                  font-size: 13px;
-                  color: #94a3b8;
+                  margin-top: 14px;
+                  font-size: 12px;
+                  color: #93A4BC;
                 }
               </style>
             </head>
             <body>
               <div class="card">
-                <div class="badge">Resonance Live</div>
-                <h1 id="title">Connecting...</h1>
-                <p class="artist" id="artist">Waiting for playback</p>
+                <div class="top">
+                  <div class="badge"><span class="dot"></span> Party Sync</div>
+                  <div class="count" id="count">1 speaker</div>
+                </div>
+                <div class="artWrap" id="artWrap"><img id="art" alt="Album cover" /></div>
+                <h1 id="title">Connecting…</h1>
+                <p class="artist" id="artist">Waiting for host playback</p>
                 <div class="bar"><div class="fill" id="fill"></div></div>
                 <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
-                <button id="btn">Tap to Listen in Sync</button>
-                <div class="status" id="status">Tap once to unlock audio on your device</div>
+                <button id="btn">Tap to Sync This Speaker</button>
+
+                <div class="panel">
+                  <div class="fieldLabel"><span>Speaker name</span></div>
+                  <input id="nameInput" type="text" maxlength="28" placeholder="e.g. Patio Speaker 2" />
+                  <div class="fieldLabel">
+                    <span>Delay calibration</span>
+                    <span id="delayVal">0 ms</span>
+                  </div>
+                  <input id="delaySlider" type="range" min="-300" max="300" step="10" value="0" />
+                </div>
+
+                <div class="status" id="status">Pair this phone to a Bluetooth speaker, then tap above</div>
                 <audio id="audio" preload="auto"></audio>
               </div>
               <script>
                 const token = "$token";
-                const cid = "c" + Math.random().toString(36).slice(2, 12);
+                const savedId = localStorage.getItem("res_cid");
+                const cid = savedId || ("s" + Math.random().toString(36).slice(2, 11));
+                localStorage.setItem("res_cid", cid);
+
                 const audio = document.getElementById("audio");
                 const titleEl = document.getElementById("title");
                 const artistEl = document.getElementById("artist");
                 const fillEl = document.getElementById("fill");
                 const curEl = document.getElementById("cur");
                 const durEl = document.getElementById("dur");
+                const countEl = document.getElementById("count");
+                const artWrap = document.getElementById("artWrap");
+                const artImg = document.getElementById("art");
                 const btn = document.getElementById("btn");
                 const statusEl = document.getElementById("status");
+                const nameInput = document.getElementById("nameInput");
+                const delaySlider = document.getElementById("delaySlider");
+                const delayVal = document.getElementById("delayVal");
+
+                nameInput.value = localStorage.getItem("res_name") || "Speaker";
+                delaySlider.value = localStorage.getItem("res_delay") || "0";
+                delayVal.textContent = delaySlider.value + " ms";
+
+                nameInput.addEventListener("input", () => localStorage.setItem("res_name", nameInput.value));
+                delaySlider.addEventListener("input", () => {
+                  const v = Number(delaySlider.value) || 0;
+                  delayVal.textContent = (v > 0 ? "+" : "") + v + " ms";
+                  localStorage.setItem("res_delay", String(v));
+                });
+
                 let unlocked = false;
                 let currentTrackId = null;
+                let currentArtTrackId = null;
+                let clockOffsetMs = 0;
 
                 function fmt(ms) {
                   const s = Math.max(0, Math.floor(ms / 1000));
@@ -494,28 +674,64 @@ class WifiShareServer(private val context: Context) {
 
                 btn.addEventListener("click", async () => {
                   unlocked = true;
-                  btn.textContent = "Synced";
-                  statusEl.textContent = "Listening live";
+                  btn.textContent = "Listening in Sync";
+                  statusEl.textContent = "Synced to host clock";
                   try { await audio.play(); } catch (_) {}
                   poll();
                 });
 
                 async function poll() {
                   try {
-                    const res = await fetch("/api/state?t=" + encodeURIComponent(token) + "&cid=" + encodeURIComponent(cid), { cache: "no-store" });
+                    const t0 = Date.now();
+                    const nm = encodeURIComponent((nameInput.value || "Speaker").trim());
+                    const dl = encodeURIComponent(delaySlider.value || "0");
+                    const res = await fetch(
+                      "/api/state?t=" + encodeURIComponent(token) +
+                      "&cid=" + encodeURIComponent(cid) +
+                      "&name=" + nm +
+                      "&delay=" + dl +
+                      "&t0=" + t0,
+                      { cache: "no-store" }
+                    );
                     if (!res.ok) return;
                     const data = await res.json();
+                    const t1 = Date.now();
+                    const rtt = Math.max(0, t1 - t0);
+                    if (typeof data.serverTimeMs === "number") {
+                      const est = data.serverTimeMs + rtt / 2 - t1;
+                      clockOffsetMs = clockOffsetMs === 0 ? est : (clockOffsetMs * 0.7 + est * 0.3);
+                    }
+                    const n = data.listenerCount || 1;
+                    countEl.textContent = n + (n === 1 ? " speaker" : " speakers");
+
                     if (!data.hasTrack) {
                       titleEl.textContent = "Nothing playing";
                       artistEl.textContent = "Start a song on the host phone";
+                      artWrap.style.display = "none";
                       if (!audio.paused) audio.pause();
                       return;
                     }
+
                     titleEl.textContent = data.title || "Untitled";
                     artistEl.textContent = data.artist || "";
+                    if (data.hasArt && currentArtTrackId !== data.trackId) {
+                      currentArtTrackId = data.trackId;
+                      artImg.src = "/api/art?t=" + encodeURIComponent(token) + "&trackId=" + encodeURIComponent(data.trackId);
+                      artWrap.style.display = "block";
+                    } else if (!data.hasArt) {
+                      artWrap.style.display = "none";
+                    }
+
+                    const offsetMs = Number(delaySlider.value) || 0;
+                    const hostNow = Date.now() + clockOffsetMs;
+                    const elapsedSinceServer = Math.max(0, hostNow - (data.serverTimeMs || hostNow));
+                    const targetMs = data.isPlaying
+                      ? Math.max(0, (data.positionMs || 0) + elapsedSinceServer + offsetMs)
+                      : Math.max(0, data.positionMs || 0);
+
                     durEl.textContent = fmt(data.durationMs || 0);
-                    curEl.textContent = fmt(data.positionMs || 0);
-                    const pct = data.durationMs > 0 ? Math.min(100, (data.positionMs / data.durationMs) * 100) : 0;
+                    curEl.textContent = fmt(targetMs);
+                    const pct = data.durationMs > 0 ? Math.min(100, (targetMs / data.durationMs) * 100) : 0;
                     fillEl.style.width = pct.toFixed(1) + "%";
 
                     if (currentTrackId !== data.trackId) {
@@ -525,27 +741,34 @@ class WifiShareServer(private val context: Context) {
                     }
 
                     if (unlocked) {
-                      const targetSec = (data.positionMs || 0) / 1000;
+                      const targetSec = targetMs / 1000;
                       if (data.isPlaying) {
-                        if (Math.abs((audio.currentTime || 0) - targetSec) > 0.75) {
+                        const drift = (audio.currentTime || 0) - targetSec;
+                        if (Math.abs(drift) > 0.28) {
                           try { audio.currentTime = targetSec; } catch (_) {}
+                          audio.playbackRate = 1.0;
+                        } else if (Math.abs(drift) > 0.06) {
+                          audio.playbackRate = drift > 0 ? 0.96 : 1.04;
+                        } else {
+                          audio.playbackRate = 1.0;
                         }
                         if (audio.paused) {
                           try { await audio.play(); } catch (_) {}
                         }
-                        statusEl.textContent = "Playing in sync";
+                        statusEl.textContent = "In sync (drift " + Math.round(drift * 1000) + " ms · RTT " + rtt + " ms)";
                       } else {
                         if (!audio.paused) audio.pause();
+                        audio.playbackRate = 1.0;
                         statusEl.textContent = "Paused by host";
                       }
                     }
                   } catch (_) {
-                    statusEl.textContent = "Reconnecting...";
+                    statusEl.textContent = "Reconnecting…";
                   }
                 }
 
                 poll();
-                setInterval(poll, 1400);
+                setInterval(poll, 550);
               </script>
             </body>
             </html>
@@ -554,7 +777,7 @@ class WifiShareServer(private val context: Context) {
 
     companion object {
         private const val PREFERRED_PORT = 8765
-        private const val MAX_CONCURRENT_CONNECTIONS = 4
+        private const val MAX_CONCURRENT_CONNECTIONS = 16
         private const val SOCKET_TIMEOUT_MS = 15_000
         private const val LISTENER_STALE_MS = 5_000L
     }

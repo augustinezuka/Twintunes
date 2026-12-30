@@ -1,8 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +34,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,9 +43,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -51,6 +65,7 @@ import com.example.playback.PlaybackUiState
 fun MiniPlayerBar(
     playbackState: PlaybackUiState,
     outputState: AudioOutputState,
+    syncedSpeakerCount: Int = 0,
     onOpenNowPlaying: () -> Unit,
     onOpenOutputSheet: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -62,31 +77,42 @@ fun MiniPlayerBar(
 
     AnimatedVisibility(
         visible = track != null,
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
+        enter = slideInVertically(
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        ) { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut(),
         modifier = modifier,
     ) {
         if (track == null) return@AnimatedVisibility
-        val progress = if (playbackState.durationMs > 0L) {
+        val targetProgress = if (playbackState.durationMs > 0L) {
             (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
         }
-        val activeBorderColor = if (playbackState.isPlaying || playbackState.isBuffering) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        }
+        val smoothProgress by animateFloatAsState(
+            targetValue = targetProgress,
+            animationSpec = tween(durationMillis = 320),
+            label = "miniProgress",
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (playbackState.isPlaying || playbackState.isBuffering) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            },
+            animationSpec = tween(durationMillis = 280),
+            label = "miniBorder",
+        )
 
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
-                .border(1.dp, activeBorderColor, RoundedCornerShape(18.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(18.dp))
                 .testTag("mini_player_bar"),
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            tonalElevation = 4.dp,
         ) {
             Column {
                 Row(
@@ -96,33 +122,42 @@ fun MiniPlayerBar(
                         .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(10.dp)),
-                    ) {
-                        ArtworkImage(
-                            artworkUri = track.albumArtUri,
-                            contentDescription = track.title,
-                        )
-                        if (playbackState.isPlaying || playbackState.isBuffering) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(Color.Black.copy(alpha = 0.45f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (playbackState.isBuffering) {
-                                    CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                } else {
-                                    EqualizerBars(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                    AnimatedContent(
+                        targetState = track.id,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + slideInHorizontally { it / 5 }) togetherWith
+                                (fadeOut(tween(180)) + slideOutHorizontally { -it / 5 })
+                        },
+                        label = "miniArt",
+                    ) { _ ->
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(11.dp)),
+                        ) {
+                            ArtworkImage(
+                                artworkUri = track.albumArtUri,
+                                contentDescription = track.title,
+                            )
+                            if (playbackState.isPlaying || playbackState.isBuffering) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .background(Color.Black.copy(alpha = 0.38f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (playbackState.isBuffering) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    } else {
+                                        EqualizerBars(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -130,32 +165,43 @@ fun MiniPlayerBar(
 
                     Spacer(Modifier.width(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = if (playbackState.isPlaying) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = if (playbackState.isPlaying) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val subtitlePrefix = when {
-                            playbackState.isBuffering -> "Buffering  •  "
-                            playbackState.isPlaying -> "Playing  •  "
-                            else -> "Paused  •  "
+                    AnimatedContent(
+                        targetState = track,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + slideInVertically { it / 3 }) togetherWith
+                                (fadeOut(tween(160)) + slideOutVertically { -it / 3 })
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "miniText",
+                    ) { shownTrack ->
+                        Column {
+                            Text(
+                                text = shownTrack.title,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = if (playbackState.isPlaying) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val statusPrefix = when {
+                                syncedSpeakerCount > 0 -> "$syncedSpeakerCount synced  ·  "
+                                playbackState.isBuffering -> "Buffering  ·  "
+                                playbackState.isPlaying -> "Playing  ·  "
+                                else -> ""
+                            }
+                            Text(
+                                text = statusPrefix + shownTrack.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Text(
-                            text = subtitlePrefix + track.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
 
                     IconButton(
@@ -163,9 +209,13 @@ fun MiniPlayerBar(
                         modifier = Modifier.testTag("mini_player_output_button"),
                     ) {
                         Icon(
-                            imageVector = outputIconFor(outputState),
+                            imageVector = if (syncedSpeakerCount > 0) {
+                                Icons.Rounded.SpeakerGroup
+                            } else {
+                                outputIconFor(outputState)
+                            },
                             contentDescription = stringResource(R.string.action_output),
-                            tint = if (outputState.connectedBluetoothOutputCount > 0) {
+                            tint = if (syncedSpeakerCount > 0 || outputState.connectedBluetoothOutputCount > 0) {
                                 MaterialTheme.colorScheme.secondary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -188,18 +238,20 @@ fun MiniPlayerBar(
                                 modifier = Modifier.size(22.dp),
                             )
                         } else {
-                            Icon(
-                                imageVector = if (playbackState.isPlaying) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = stringResource(
-                                    if (playbackState.isPlaying) R.string.action_pause else R.string.action_play,
-                                ),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp),
-                            )
+                            AnimatedContent(
+                                targetState = playbackState.isPlaying,
+                                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                                label = "miniPlayIcon",
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(
+                                        if (playing) R.string.action_pause else R.string.action_play,
+                                    ),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
                         }
                     }
 
@@ -219,17 +271,25 @@ fun MiniPlayerBar(
                     }
                 }
 
+                // Slim gradient progress ribbon
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        .height(2.5.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .height(3.dp)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .fillMaxWidth(smoothProgress)
+                            .height(2.5.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary,
+                                    ),
+                                ),
+                            ),
                     )
                 }
             }

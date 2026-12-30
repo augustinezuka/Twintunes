@@ -220,5 +220,24 @@
     <string name="action_remove">Remove</string>
     <string name="dev_label_suppression">Suppression</string>
     <string name="dev_label_registry">Registry</string>
+
+    <!-- Multi-Speaker Hub & Party Sync -->
+    <string name="multispeaker_hub_title">Multi-Speaker Hub</string>
+    <string name="multispeaker_bt_limit_title">About Bluetooth Speaker 1, 2 &amp; 3</string>
+    <string name="multispeaker_bt_limit_body">Android only routes classic Bluetooth to 1 speaker per app unless your phone enables Dual Audio or LE Audio Auracast below. To play 3+ Bluetooth speakers together on any phone, turn on Party Sync and open the QR link on each phone paired to a speaker.</string>
+    <string name="multispeaker_party_title">Party Sync Room</string>
+    <string name="multispeaker_party_sub">Stream in sync to phones &amp; browsers on your Wi-Fi or hotspot</string>
+    <string name="multispeaker_scan_hint">Scan with Speaker 1, 2, or 3 phones</string>
+    <string name="multispeaker_speakers_active">%1$d synced</string>
+    <string name="multispeaker_roster_title">Connected speakers</string>
+    <string name="multispeaker_roster_empty">Waiting for speakers to join…</string>
+    <string name="multispeaker_delay_badge">%1$s ms</string>
+    <string name="multispeaker_no_wifi_hint">Connect to Wi-Fi or turn on your phone\'s hotspot to host a Party Sync room for 3+ speakers.</string>
+    <string name="multispeaker_qr_desc">QR code to join Party Sync room</string>
+    <string name="now_playing_status_playing">Playing</string>
+    <string name="now_playing_status_buffering">Buffering</string>
+    <string name="now_playing_status_paused">Paused</string>
+    <string name="now_playing_swipe_hint">Swipe artwork to skip</string>
+    <string name="multispeaker_synced_pill">%1$d synced</string>
 </resources>
 

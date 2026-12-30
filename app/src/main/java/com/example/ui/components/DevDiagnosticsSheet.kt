@@ -56,7 +56,7 @@ import com.example.R
 import com.example.audio.AudioOutputState
 import com.example.data.model.formatDuration
 import com.example.playback.DiagnosticSnapshot
-import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SpaceMono
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -298,7 +298,7 @@ fun DevDiagnosticsSheet(
                     )
                     Text(
                         text = diagnostics.lastResolvedUri ?: stringResource(R.string.dev_status_none),
-                        fontFamily = JetBrainsMono,
+                        fontFamily = SpaceMono,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (diagnostics.lastResolvedUri != null) {
                             MaterialTheme.colorScheme.secondary
@@ -362,7 +362,7 @@ fun DevDiagnosticsSheet(
                         } else {
                             stringResource(R.string.dev_no_errors)
                         },
-                        fontFamily = if (hasError) JetBrainsMono else null,
+                        fontFamily = if (hasError) SpaceMono else null,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasError) {
                             MaterialTheme.colorScheme.onErrorContainer
@@ -435,7 +435,7 @@ fun DevDiagnosticsSheet(
                     ) {
                         Text(
                             text = stringResource(R.string.dev_no_logs),
-                            fontFamily = JetBrainsMono,
+                            fontFamily = SpaceMono,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -453,7 +453,7 @@ fun DevDiagnosticsSheet(
                             val isErr = line.contains("ERROR")
                             Text(
                                 text = line,
-                                fontFamily = JetBrainsMono,
+                                fontFamily = SpaceMono,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isErr) {
                                     MaterialTheme.colorScheme.error
@@ -489,7 +489,7 @@ private fun DiagRow(
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,
-            fontFamily = JetBrainsMono,
+            fontFamily = SpaceMono,
             style = MaterialTheme.typography.bodySmall.copy(
                 fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Normal,
             ),

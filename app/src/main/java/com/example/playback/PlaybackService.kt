@@ -299,6 +299,8 @@ class PlaybackService : MediaSessionService() {
             ?: item.mediaMetadata.durationMs
             ?: 0L
 
+        val artUri = item.mediaMetadata.extras?.getString(EXTRA_ALBUM_ART_URI)
+            ?: item.mediaMetadata.artworkUri?.toString()
         appContainer.wifiShareServer.updateTrackSnapshot(
             SharedTrackSnapshot(
                 trackId = item.mediaId,
@@ -309,6 +311,7 @@ class PlaybackService : MediaSessionService() {
                 positionMs = p.currentPosition.coerceAtLeast(0L),
                 isPlaying = p.isPlaying,
                 mimeType = mime,
+                albumArtUri = artUri,
             ),
         )
     }

@@ -40,7 +40,7 @@ import com.example.R
 import com.example.data.model.AudioTrack
 import com.example.data.model.TrackFileDetails
 import com.example.data.model.formatDuration
-import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SpaceMono
 import java.util.Locale
 
 @Composable
@@ -162,7 +162,7 @@ private fun InfoField(label: String, value: String, mono: Boolean = false) {
         )
         Text(
             text = value,
-            fontFamily = if (mono) JetBrainsMono else null,
+            fontFamily = if (mono) SpaceMono else null,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,

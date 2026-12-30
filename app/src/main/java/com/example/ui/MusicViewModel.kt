@@ -762,6 +762,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     positionMs = pState.positionMs,
                     isPlaying = pState.isPlaying,
                     mimeType = it.mimeType,
+                    albumArtUri = it.albumArtUri,
                 )
             },
         )
