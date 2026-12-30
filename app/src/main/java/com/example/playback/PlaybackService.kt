@@ -142,15 +142,27 @@ class PlaybackService : MediaSessionService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
-                val base = super.onConnect(session, controller)
-                val sessionCommands = base.availableSessionCommands
-                    .buildUpon()
-                    .add(SessionCommand(ACTION_SET_PREFERRED_DEVICE, Bundle.EMPTY))
-                    .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(sessionCommands)
-                    .setAvailablePlayerCommands(base.availablePlayerCommands)
-                    .build()
+                val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                val result = if (isOwnApp) {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(SessionCommand(ACTION_SET_PREFERRED_DEVICE, Bundle.EMPTY))
+                        .build()
+                    builder
+                        .setAvailableSessionCommands(sessionCommands)
+                        .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                        .build()
+                } else {
+                    builder.build()
+                }
+                val canSetItems = result.availablePlayerCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                val canPlay = result.availablePlayerCommands.contains(Player.COMMAND_PLAY_PAUSE)
+                appContainer.diagnostics.log(
+                    "Service",
+                    "onConnect pkg=${controller.packageName} ownApp=$isOwnApp trusted=${controller.isTrusted} canSetItems=$canSetItems canPlay=$canPlay",
+                )
+                return result
             }
 
             override fun onAddMediaItems(
@@ -205,6 +217,10 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction == ACTION_SET_PREFERRED_DEVICE) {
+                    val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                    if (!isOwnApp) {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    }
                     val deviceId = args.getInt(EXTRA_DEVICE_ID, DEVICE_ID_DEFAULT)
                     val targetDevice = if (deviceId == DEVICE_ID_DEFAULT) {
                         null

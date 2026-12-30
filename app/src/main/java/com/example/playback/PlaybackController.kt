@@ -170,9 +170,16 @@ class PlaybackController(
 
     private fun withController(action: (MediaController) -> Unit) {
         val mc = controller
-        if (mc != null) {
+        if (mc != null && mc.isConnected) {
             action(mc)
         } else {
+            if (mc != null) {
+                diagnostics.log("Controller", "existing controller disconnected, reconnecting")
+                mc.removeListener(playerListener)
+                controllerFuture?.let { MediaController.releaseFuture(it) }
+                controller = null
+                controllerFuture = null
+            }
             pendingAction = action
             connect()
         }
@@ -201,9 +208,16 @@ class PlaybackController(
         diagnostics.log("Controller", "playTracks[${safeIndex}/${tracks.size}]: ${target.id} (${target.contentUri})")
         val mediaItems = tracks.map { it.toMediaItem() }
         withController { mc ->
+            val canSet = mc.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            val canPrepare = mc.isCommandAvailable(Player.COMMAND_PREPARE)
+            val canPlay = mc.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
             mc.setMediaItems(mediaItems, safeIndex, 0L)
             mc.prepare()
             mc.play()
+            diagnostics.log(
+                "Controller",
+                "dispatched play: canSet=$canSet canPrep=$canPrepare canPlay=$canPlay itemsNow=${mc.mediaItemCount} reg=${trackRegistry.size}",
+            )
             syncFromController()
         }
     }
