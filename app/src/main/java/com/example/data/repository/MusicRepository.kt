@@ -36,6 +36,8 @@ class MusicRepository(private val dao: MusicDao) {
         list.map { it.trackId }
     }
 
+    val favoriteTrackIds: Flow<List<String>> = dao.observeFavoriteTrackIds()
+
     suspend fun createPlaylist(name: String): Long {
         val clean = name.trim()
         require(clean.isNotEmpty())
@@ -89,6 +91,25 @@ class MusicRepository(private val dao: MusicDao) {
 
     suspend fun removeImportedTrack(trackId: String) {
         dao.deleteImportedTrack(trackId)
+    }
+
+    suspend fun purgeDeletedTracks(trackIds: List<String>, importedIds: List<String>) {
+        if (importedIds.isNotEmpty()) {
+            dao.deleteImportedTracks(importedIds)
+        }
+        if (trackIds.isNotEmpty()) {
+            dao.deletePlaylistRefsForTracks(trackIds)
+            dao.deleteHistoryForTracks(trackIds)
+            dao.deleteFavoritesForTracks(trackIds)
+        }
+    }
+
+    suspend fun toggleFavorite(trackId: String, currentlyFavorite: Boolean) {
+        if (currentlyFavorite) {
+            dao.removeFavorite(trackId)
+        } else {
+            dao.addFavorite(com.example.data.local.FavoriteTrackEntity(trackId = trackId))
+        }
     }
 
     suspend fun recordPlay(trackId: String) {

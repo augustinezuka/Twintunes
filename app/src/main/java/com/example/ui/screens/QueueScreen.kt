@@ -154,6 +154,7 @@ fun QueueScreen(
                         track = currentTrack,
                         isCurrent = true,
                         isPlaying = playbackState.isPlaying,
+                        isBuffering = playbackState.isBuffering,
                         onClick = { onPlayQueueIndex(currentIdx) },
                         onPlayNext = {},
                         onAddToQueue = {},

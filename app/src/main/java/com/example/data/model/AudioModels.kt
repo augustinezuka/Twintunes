@@ -35,9 +35,22 @@ data class PlaylistWithTracks(
 enum class SortOption {
     TITLE,
     ARTIST,
+    ALBUM,
     RECENT,
     DURATION,
 }
+
+enum class LibraryFilter {
+    ALL,
+    FAVORITES,
+    IMPORTED,
+}
+
+@Immutable
+data class TrackFileDetails(
+    val track: AudioTrack,
+    val fileSizeBytes: Long?,
+)
 
 enum class RepeatMode {
     OFF,

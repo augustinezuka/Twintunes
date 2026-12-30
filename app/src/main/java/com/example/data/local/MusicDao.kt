@@ -49,4 +49,25 @@ interface MusicDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun recordPlay(entity: PlayHistoryEntity)
+
+    @Query("SELECT trackId FROM favorite_tracks ORDER BY addedAtMs DESC")
+    fun observeFavoriteTrackIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addFavorite(entity: FavoriteTrackEntity)
+
+    @Query("DELETE FROM favorite_tracks WHERE trackId = :trackId")
+    suspend fun removeFavorite(trackId: String)
+
+    @Query("DELETE FROM imported_tracks WHERE id IN (:trackIds)")
+    suspend fun deleteImportedTracks(trackIds: List<String>)
+
+    @Query("DELETE FROM playlist_tracks WHERE trackId IN (:trackIds)")
+    suspend fun deletePlaylistRefsForTracks(trackIds: List<String>)
+
+    @Query("DELETE FROM play_history WHERE trackId IN (:trackIds)")
+    suspend fun deleteHistoryForTracks(trackIds: List<String>)
+
+    @Query("DELETE FROM favorite_tracks WHERE trackId IN (:trackIds)")
+    suspend fun deleteFavoritesForTracks(trackIds: List<String>)
 }

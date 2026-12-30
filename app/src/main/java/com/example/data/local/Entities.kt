@@ -49,3 +49,9 @@ data class PlayHistoryEntity(
     @PrimaryKey val trackId: String,
     val playedAtMs: Long,
 )
+
+@Entity(tableName = "favorite_tracks")
+data class FavoriteTrackEntity(
+    @PrimaryKey val trackId: String,
+    val addedAtMs: Long = System.currentTimeMillis(),
+)

@@ -46,6 +46,12 @@ class PlaybackService : MediaSessionService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             pushShareSnapshot()
             persistCurrentState()
+            val actualUri = mediaItem?.localConfiguration?.uri?.toString()
+            appContainer.diagnostics.log(
+                "Service",
+                "transition id=${mediaItem?.mediaId ?: "null"} uri=${actualUri ?: "MISSING"}",
+            )
+            updateDiagnosticsPlayerState()
             val trackId = mediaItem?.mediaId
             if (!trackId.isNullOrBlank()) {
                 serviceScope.launch(Dispatchers.IO) {
@@ -57,6 +63,8 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             pushShareSnapshot()
             persistCurrentState()
+            appContainer.diagnostics.log("Service", "isPlaying=$isPlaying")
+            updateDiagnosticsPlayerState()
         }
 
         override fun onPositionDiscontinuity(
@@ -66,20 +74,31 @@ class PlaybackService : MediaSessionService() {
         ) {
             pushShareSnapshot()
             persistCurrentState()
+            updateDiagnosticsPlayerState()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             pushShareSnapshot()
+            appContainer.diagnostics.log(
+                "Service",
+                "state=${PlaybackDiagnostics.stateLabel(playbackState)} pwr=${player?.playWhenReady}",
+            )
+            updateDiagnosticsPlayerState()
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            Log.e(TAG, "ExoPlayer error (${error.errorCodeName}): ${error.message}", error)
+            val cause = error.cause?.let { " | cause=${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
+            val detail = "${error.errorCodeName}: ${error.message}$cause"
+            Log.e(TAG, "ExoPlayer error $detail", error)
+            appContainer.diagnostics.recordServiceError(detail)
+            updateDiagnosticsPlayerState()
             pushShareSnapshot()
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        appContainer.diagnostics.markServiceCreated(true)
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build().apply {
             setSmallIcon(R.drawable.ic_notification_music)
         }
@@ -94,6 +113,7 @@ class PlaybackService : MediaSessionService() {
         val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
                 addListener(playerListener)
@@ -138,22 +158,39 @@ class PlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo,
                 mediaItems: MutableList<MediaItem>,
             ): ListenableFuture<MutableList<MediaItem>> {
-                val isOwnApp = controller.uid == Process.myUid()
+                val isOwnApp = controller.uid == Process.myUid() || controller.packageName == packageName
+                appContainer.diagnostics.log(
+                    "Service",
+                    "onAddMediaItems count=${mediaItems.size} ownApp=$isOwnApp reg=${appContainer.playbackTrackRegistry.size}",
+                )
                 val resolved = mediaItems.map { item ->
-                    if (item.localConfiguration?.uri != null || !isOwnApp) {
+                    val existing = item.localConfiguration?.uri
+                    if (existing != null) {
+                        appContainer.diagnostics.updateServiceResolvedUri(existing.toString())
                         item
                     } else {
-                        val uri = item.requestMetadata.mediaUri
-                            ?: item.mediaMetadata.extras?.getString(EXTRA_CONTENT_URI)?.let(Uri::parse)
+                        val registryTrack = appContainer.playbackTrackRegistry[item.mediaId]
+                        val uri = registryTrack?.contentUri?.let(Uri::parse)
+                            ?: if (isOwnApp) {
+                                item.requestMetadata.mediaUri
+                                    ?: item.mediaMetadata.extras?.getString(EXTRA_CONTENT_URI)?.let(Uri::parse)
+                            } else {
+                                null
+                            }
                         if (uri != null &&
                             (uri.scheme == ContentResolver.SCHEME_CONTENT ||
                                 uri.scheme == ContentResolver.SCHEME_FILE)
                         ) {
+                            appContainer.diagnostics.updateServiceResolvedUri(uri.toString())
+                            val source = if (registryTrack != null) "registry" else "ipc"
+                            appContainer.diagnostics.log("Service", "resolved($source) ${item.mediaId} -> $uri")
                             item.buildUpon()
                                 .setUri(uri)
                                 .build()
                         } else {
-                            Log.w(TAG, "Unable to resolve playable URI for mediaId=${item.mediaId}")
+                            val msg = "No playable URI for mediaId=${item.mediaId} (ownApp=$isOwnApp)"
+                            Log.w(TAG, msg)
+                            appContainer.diagnostics.recordServiceError(msg)
                             item
                         }
                     }
@@ -201,6 +238,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         persistCurrentState()
+        appContainer.diagnostics.markServiceCreated(false)
         appContainer.wifiShareServer.stop()
         mediaSession?.run {
             player.release()
@@ -210,6 +248,22 @@ class PlaybackService : MediaSessionService() {
         player = null
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun updateDiagnosticsPlayerState() {
+        val p = player ?: return
+        appContainer.diagnostics.updateServicePlayerState(
+            playbackState = p.playbackState,
+            playWhenReady = p.playWhenReady,
+            isPlaying = p.isPlaying,
+            mediaItemCount = p.mediaItemCount,
+            currentIndex = p.currentMediaItemIndex,
+            positionMs = p.currentPosition,
+            durationMs = p.duration,
+            currentUri = p.currentMediaItem?.localConfiguration?.uri?.toString(),
+            suppressionReason = p.playbackSuppressionReason,
+            registrySize = appContainer.playbackTrackRegistry.size,
+        )
     }
 
     private fun pushShareSnapshot() {

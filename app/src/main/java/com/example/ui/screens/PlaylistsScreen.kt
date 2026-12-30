@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -66,6 +67,7 @@ fun PlaylistsScreen(
     onCreatePlaylist: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenRecentlyPlayed: () -> Unit,
+    onOpenFavorites: () -> Unit,
     onBackFromDetail: () -> Unit,
     onRenamePlaylist: (PlaylistSummary) -> Unit,
     onDeletePlaylist: (PlaylistSummary) -> Unit,
@@ -76,6 +78,10 @@ fun PlaylistsScreen(
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit,
     onAddToPlaylist: (AudioTrack) -> Unit,
+    onToggleFavorite: (AudioTrack) -> Unit,
+    onShareTrack: (AudioTrack) -> Unit,
+    onShowTrackDetails: (AudioTrack) -> Unit,
+    onDeleteTrack: (AudioTrack) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeDetail = uiState.selectedPlaylist
@@ -84,8 +90,10 @@ fun PlaylistsScreen(
         PlaylistDetailView(
             title = activeDetail.name,
             tracks = activeDetail.tracks,
+            favoriteTrackIds = uiState.favoriteTrackIds,
             playbackState = playbackState,
             canAddSongs = true,
+            emptyMessage = stringResource(R.string.playlists_detail_empty),
             onBack = onBackFromDetail,
             onAddSongs = onAddSongsToPlaylist,
             onPlayTracks = onPlayTracks,
@@ -93,7 +101,37 @@ fun PlaylistsScreen(
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
+            onToggleFavorite = onToggleFavorite,
+            onShareTrack = onShareTrack,
+            onShowTrackDetails = onShowTrackDetails,
+            onDeleteTrack = onDeleteTrack,
             onRemoveTrack = { trackId -> onRemoveTrackFromPlaylist(activeDetail.id, trackId) },
+            modifier = modifier,
+        )
+        return
+    }
+
+    if (uiState.showFavorites) {
+        BackHandler(onBack = onBackFromDetail)
+        PlaylistDetailView(
+            title = stringResource(R.string.favorites_title),
+            tracks = uiState.favoriteTracks,
+            favoriteTrackIds = uiState.favoriteTrackIds,
+            playbackState = playbackState,
+            canAddSongs = false,
+            emptyMessage = stringResource(R.string.favorites_empty),
+            onBack = onBackFromDetail,
+            onAddSongs = {},
+            onPlayTracks = onPlayTracks,
+            onShuffleTracks = onShuffleTracks,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onAddToPlaylist = onAddToPlaylist,
+            onToggleFavorite = onToggleFavorite,
+            onShareTrack = onShareTrack,
+            onShowTrackDetails = onShowTrackDetails,
+            onDeleteTrack = onDeleteTrack,
+            onRemoveTrack = null,
             modifier = modifier,
         )
         return
@@ -104,8 +142,10 @@ fun PlaylistsScreen(
         PlaylistDetailView(
             title = stringResource(R.string.recently_played),
             tracks = uiState.recentlyPlayedTracks,
+            favoriteTrackIds = uiState.favoriteTrackIds,
             playbackState = playbackState,
             canAddSongs = false,
+            emptyMessage = stringResource(R.string.playlists_detail_empty),
             onBack = onBackFromDetail,
             onAddSongs = {},
             onPlayTracks = onPlayTracks,
@@ -113,6 +153,10 @@ fun PlaylistsScreen(
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
+            onToggleFavorite = onToggleFavorite,
+            onShareTrack = onShareTrack,
+            onShowTrackDetails = onShowTrackDetails,
+            onDeleteTrack = onDeleteTrack,
             onRemoveTrack = null,
             modifier = modifier,
         )
@@ -134,6 +178,52 @@ fun PlaylistsScreen(
                     .weight(1f),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 92.dp),
             ) {
+                item(key = "favorites") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenFavorites)
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("playlist_favorites"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.favorites_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = if (uiState.favoriteTracks.size == 1) {
+                                    stringResource(R.string.track_count_singular)
+                                } else {
+                                    stringResource(
+                                        R.string.track_count_plural,
+                                        uiState.favoriteTracks.size,
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
                 if (uiState.recentlyPlayedTracks.isNotEmpty()) {
                     item(key = "recently_played") {
                         Row(
@@ -331,8 +421,10 @@ private fun PlaylistRow(
 private fun PlaylistDetailView(
     title: String,
     tracks: List<AudioTrack>,
+    favoriteTrackIds: Set<String>,
     playbackState: PlaybackUiState,
     canAddSongs: Boolean,
+    emptyMessage: String,
     onBack: () -> Unit,
     onAddSongs: () -> Unit,
     onPlayTracks: (List<AudioTrack>, Int) -> Unit,
@@ -340,6 +432,10 @@ private fun PlaylistDetailView(
     onPlayNext: (AudioTrack) -> Unit,
     onAddToQueue: (AudioTrack) -> Unit,
     onAddToPlaylist: (AudioTrack) -> Unit,
+    onToggleFavorite: (AudioTrack) -> Unit,
+    onShareTrack: (AudioTrack) -> Unit,
+    onShowTrackDetails: (AudioTrack) -> Unit,
+    onDeleteTrack: (AudioTrack) -> Unit,
     onRemoveTrack: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -415,7 +511,7 @@ private fun PlaylistDetailView(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = stringResource(R.string.playlists_detail_empty),
+                        text = emptyMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -443,10 +539,16 @@ private fun PlaylistDetailView(
                         track = track,
                         isCurrent = track.id == activeId,
                         isPlaying = track.id == activeId && playbackState.isPlaying,
+                        isBuffering = track.id == activeId && playbackState.isBuffering,
+                        isFavorite = track.id in favoriteTrackIds,
                         onClick = { onPlayTracks(tracks, index) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
                         onAddToPlaylist = { onAddToPlaylist(track) },
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onShareTrack = { onShareTrack(track) },
+                        onShowDetails = { onShowTrackDetails(track) },
+                        onDeleteTrack = { onDeleteTrack(track) },
                         extraMenuItem = onRemoveTrack?.let { remove ->
                             { dismiss ->
                                 DropdownMenuItem(

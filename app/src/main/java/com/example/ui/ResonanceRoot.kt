@@ -1,9 +1,11 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -41,10 +43,13 @@ import com.example.ui.components.AddSongsToPlaylistSheet
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.AudioOutputSheet
 import com.example.ui.components.DeletePlaylistDialog
+import com.example.ui.components.DeleteTracksDialog
+import com.example.ui.components.DevDiagnosticsSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PlaylistNameDialog
 import com.example.ui.components.ResonanceBottomNavBar
 import com.example.ui.components.ResonanceNavRail
+import com.example.ui.components.TrackInfoDialog
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistsScreen
@@ -57,6 +62,9 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val outputState by viewModel.outputState.collectAsStateWithLifecycle()
     val wifiShareState by viewModel.wifiShareState.collectAsStateWithLifecycle()
+    val diagnosticsState by viewModel.diagnosticsState.collectAsStateWithLifecycle()
+    val showDevOptions by viewModel.showDevOptions.collectAsStateWithLifecycle()
+    val pendingDeleteIntent by viewModel.pendingDeleteIntent.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -96,6 +104,22 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.importAudioFiles(uris)
+        }
+    }
+
+    val deleteRequestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        viewModel.onPendingDeleteResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingDeleteIntent) {
+        val request = pendingDeleteIntent ?: return@LaunchedEffect
+        runCatching {
+            val intentSenderRequest = IntentSenderRequest.Builder(request.pendingIntent.intentSender).build()
+            deleteRequestLauncher.launch(intentSenderRequest)
+        }.onFailure {
+            viewModel.onPendingDeleteResult(false)
         }
     }
 
@@ -176,12 +200,27 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                         onRefreshLibrary = viewModel::scanDeviceLibrary,
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSortChange = viewModel::setSortOption,
+                                        onFilterChange = viewModel::setLibraryFilter,
                                         onOpenOutputSheet = viewModel::openOutputSheet,
                                         onPlayTrack = viewModel::playFromList,
                                         onShuffleAll = viewModel::shuffleAndPlay,
                                         onPlayNext = viewModel::playNext,
                                         onAddToQueue = viewModel::addToQueue,
                                         onAddToPlaylist = viewModel::openPlaylistPickerForTrack,
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onShareTrack = viewModel::shareAudioTrack,
+                                        onShowTrackDetails = viewModel::showTrackDetails,
+                                        onDeleteTrack = viewModel::requestDeleteTrack,
+                                        onStartSelection = viewModel::startSelection,
+                                        onToggleSelection = viewModel::toggleTrackSelection,
+                                        onSelectAllVisible = viewModel::selectAllVisibleTracks,
+                                        onClearSelection = viewModel::clearSelection,
+                                        onPlaySelected = viewModel::playSelectedTracks,
+                                        onShuffleSelected = viewModel::shuffleSelectedTracks,
+                                        onQueueSelected = viewModel::queueSelectedTracks,
+                                        onPlaylistSelected = viewModel::openPlaylistPickerForSelected,
+                                        onDeleteSelected = viewModel::requestDeleteSelected,
+                                        onOpenDevOptions = viewModel::openDevOptions,
                                     )
 
                                     LibraryTab.PLAYLISTS -> PlaylistsScreen(
@@ -190,6 +229,7 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                         onCreatePlaylist = { viewModel.openCreatePlaylistDialog() },
                                         onOpenPlaylist = viewModel::openPlaylist,
                                         onOpenRecentlyPlayed = viewModel::openRecentlyPlayed,
+                                        onOpenFavorites = viewModel::openFavorites,
                                         onBackFromDetail = viewModel::closePlaylistDetail,
                                         onRenamePlaylist = viewModel::requestRenamePlaylist,
                                         onDeletePlaylist = viewModel::requestDeletePlaylist,
@@ -200,6 +240,10 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                                         onPlayNext = viewModel::playNext,
                                         onAddToQueue = viewModel::addToQueue,
                                         onAddToPlaylist = viewModel::openPlaylistPickerForTrack,
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onShareTrack = viewModel::shareAudioTrack,
+                                        onShowTrackDetails = viewModel::showTrackDetails,
+                                        onDeleteTrack = viewModel::requestDeleteTrack,
                                     )
 
                                     LibraryTab.QUEUE -> QueueScreen(
@@ -237,9 +281,11 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
+            val isFav = playbackState.currentTrack?.id in uiState.favoriteTrackIds
             NowPlayingScreen(
                 playbackState = playbackState,
                 outputState = outputState,
+                isFavorite = isFav,
                 onClose = viewModel::closeNowPlaying,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipNext = viewModel::skipNext,
@@ -247,6 +293,10 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                 onSeekTo = viewModel::seekTo,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onSelectSpeed = viewModel::setPlaybackSpeed,
+                onSelectSleepMinutes = viewModel::setSleepTimerMinutes,
+                onSelectSleepEndOfTrack = viewModel::setSleepAtEndOfTrack,
                 onOpenOutputSheet = viewModel::openOutputSheet,
                 onOpenQueue = { viewModel.selectTab(LibraryTab.QUEUE) },
                 onAddToPlaylist = viewModel::openPlaylistPickerForTrack,
@@ -274,12 +324,13 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
             )
         }
 
-        // Playlist modals
-        val pickerTrack = uiState.trackForPlaylistPicker
-        if (pickerTrack != null && !uiState.showCreatePlaylistDialog) {
+        // Playlist modals (now supports single or multi-select batch!)
+        if (uiState.tracksForPlaylistPicker.isNotEmpty() && !uiState.showCreatePlaylistDialog) {
             AddToPlaylistSheet(
                 playlists = uiState.playlists,
-                onSelectPlaylist = { playlist -> viewModel.addTrackToPlaylist(playlist, pickerTrack) },
+                onSelectPlaylist = { playlist ->
+                    viewModel.addTracksToPlaylist(playlist, uiState.tracksForPlaylistPicker)
+                },
                 onCreateNew = { viewModel.openCreatePlaylistDialog() },
                 onDismiss = viewModel::dismissPlaylistPicker,
             )
@@ -312,6 +363,21 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
             )
         }
 
+        if (uiState.tracksToDelete.isNotEmpty()) {
+            DeleteTracksDialog(
+                tracks = uiState.tracksToDelete,
+                onConfirm = viewModel::confirmDeleteTracks,
+                onDismiss = viewModel::dismissDeleteTracks,
+            )
+        }
+
+        uiState.trackDetails?.let { details ->
+            TrackInfoDialog(
+                details = details,
+                onDismiss = viewModel::dismissTrackDetails,
+            )
+        }
+
         val currentPlaylist = uiState.selectedPlaylist
         if (uiState.showAddSongsToPlaylist && currentPlaylist != null) {
             AddSongsToPlaylistSheet(
@@ -319,6 +385,20 @@ fun ResonanceRoot(viewModel: MusicViewModel) {
                 existingTrackIds = currentPlaylist.tracks.map { it.id }.toSet(),
                 onConfirm = viewModel::addSongsToCurrentPlaylist,
                 onDismiss = viewModel::dismissAddSongsToPlaylist,
+            )
+        }
+
+        if (showDevOptions) {
+            DevDiagnosticsSheet(
+                diagnostics = diagnosticsState,
+                outputState = outputState,
+                onPlayTestViaPlayer = viewModel::playDevTestAudio,
+                onToggleDirectTone = viewModel::toggleDevDirectTone,
+                onStopPlayer = viewModel::stopDevPlayer,
+                onRefresh = viewModel::refreshDevDiagnostics,
+                onCopyReport = viewModel::copyDevReport,
+                onClearLogs = viewModel::clearDevLogs,
+                onDismiss = viewModel::closeDevOptions,
             )
         }
     }

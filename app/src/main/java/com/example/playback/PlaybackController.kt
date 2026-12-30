@@ -36,10 +36,15 @@ data class PlaybackUiState(
     val queue: List<AudioTrack> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val playWhenReady: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    val playbackSpeed: Float = 1.0f,
+    val sleepRemainingMs: Long? = null,
+    val sleepAtEndOfTrack: Boolean = false,
     val isConnected: Boolean = false,
 )
 
@@ -47,6 +52,8 @@ class PlaybackController(
     private val context: Context,
     private val prefs: PlaybackPrefs,
     private val scope: CoroutineScope,
+    private val diagnostics: PlaybackDiagnostics,
+    private val trackRegistry: java.util.concurrent.ConcurrentHashMap<String, AudioTrack>,
 ) {
     private val _state = MutableStateFlow(
         PlaybackUiState(
@@ -62,9 +69,13 @@ class PlaybackController(
     private var controller: MediaController? = null
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var progressJob: Job? = null
+    private var sleepJob: Job? = null
+    private var sleepAtEndOfTrack: Boolean = false
+    private var sleepRemainingMs: Long? = null
     private var pendingAction: ((MediaController) -> Unit)? = null
 
-    private val trackById = java.util.concurrent.ConcurrentHashMap<String, AudioTrack>()
+    private val _sleepFinished = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val sleepFinished: SharedFlow<Unit> = _sleepFinished.asSharedFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -73,6 +84,11 @@ class PlaybackController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (sleepAtEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                sleepAtEndOfTrack = false
+                controller?.pause()
+                _sleepFinished.tryEmit(Unit)
+            }
             syncFromController()
         }
 
@@ -81,13 +97,23 @@ class PlaybackController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (sleepAtEndOfTrack && playbackState == Player.STATE_ENDED) {
+                sleepAtEndOfTrack = false
+                _sleepFinished.tryEmit(Unit)
+            }
             syncFromController()
         }
 
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            _state.update { it.copy(playbackSpeed = playbackParameters.speed) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
-            Log.e(TAG, "Playback error (${error.errorCodeName}): ${error.message}", error)
-            val detail = error.errorCodeName.ifBlank { error.localizedMessage.orEmpty() }
-            _errors.tryEmit(detail)
+            val cause = error.cause?.let { " | ${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
+            Log.e(TAG, "Playback error (${error.errorCodeName}): ${error.message}$cause", error)
+            val detail = "${error.errorCodeName}: ${error.message}$cause"
+            diagnostics.recordControllerError(detail)
+            _errors.tryEmit(error.errorCodeName.ifBlank { error.localizedMessage.orEmpty() })
             syncFromController()
         }
 
@@ -109,6 +135,7 @@ class PlaybackController(
 
     fun connect() {
         if (controller != null || controllerFuture != null) return
+        diagnostics.log("Controller", "connect() starting")
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, sessionToken).buildAsync()
         controllerFuture = future
@@ -118,9 +145,11 @@ class PlaybackController(
                     .onSuccess { mc ->
                         controller = mc
                         mc.addListener(playerListener)
+                        diagnostics.log("Controller", "connected (items=${mc.mediaItemCount})")
                         val action = pendingAction
                         pendingAction = null
                         if (action != null) {
+                            diagnostics.log("Controller", "running queued action")
                             action(mc)
                         }
                         syncFromController()
@@ -130,6 +159,8 @@ class PlaybackController(
                         Log.e(TAG, "Failed to connect MediaController", throwable)
                         controllerFuture = null
                         pendingAction = null
+                        diagnostics.updateControllerState(connected = false)
+                        diagnostics.recordControllerError("connect failed: ${throwable.javaClass.simpleName}: ${throwable.message}")
                         _errors.tryEmit(throwable.localizedMessage.orEmpty())
                     }
             },
@@ -149,6 +180,7 @@ class PlaybackController(
 
     fun disconnect() {
         stopProgressTicker()
+        cancelSleepTimer(notify = false)
         pendingAction = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -157,13 +189,16 @@ class PlaybackController(
     }
 
     fun indexKnownTracks(tracks: List<AudioTrack>) {
-        tracks.forEach { trackById[it.id] = it }
+        tracks.forEach { trackRegistry[it.id] = it }
     }
 
     fun playTracks(tracks: List<AudioTrack>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         indexKnownTracks(tracks)
         val safeIndex = startIndex.coerceIn(tracks.indices)
+        val target = tracks[safeIndex]
+        diagnostics.clearErrors()
+        diagnostics.log("Controller", "playTracks[${safeIndex}/${tracks.size}]: ${target.id} (${target.contentUri})")
         val mediaItems = tracks.map { it.toMediaItem() }
         withController { mc ->
             mc.setMediaItems(mediaItems, safeIndex, 0L)
@@ -171,6 +206,14 @@ class PlaybackController(
             mc.play()
             syncFromController()
         }
+    }
+
+    fun stopPlayback() {
+        val mc = controller ?: return
+        diagnostics.log("Controller", "stop()")
+        mc.stop()
+        mc.seekTo(0L)
+        syncFromController()
     }
 
     fun shuffleAndPlay(tracks: List<AudioTrack>) {
@@ -213,14 +256,96 @@ class PlaybackController(
     }
 
     fun addToQueue(track: AudioTrack) {
+        addTracksToQueue(listOf(track))
+    }
+
+    fun addTracksToQueue(tracks: List<AudioTrack>) {
+        if (tracks.isEmpty()) return
+        indexKnownTracks(tracks)
+        withController { mc ->
+            if (mc.mediaItemCount == 0) {
+                mc.setMediaItems(tracks.map { it.toMediaItem() }, 0, 0L)
+                mc.prepare()
+                mc.play()
+            } else {
+                mc.addMediaItems(tracks.map { it.toMediaItem() })
+            }
+            syncFromController()
+        }
+    }
+
+    fun removeTrackIdsFromQueue(ids: Set<String>) {
         val mc = controller ?: return
-        indexKnownTracks(listOf(track))
-        if (mc.mediaItemCount == 0) {
-            playTracks(listOf(track), 0)
+        if (ids.isEmpty()) return
+        for (i in mc.mediaItemCount - 1 downTo 0) {
+            if (mc.getMediaItemAt(i).mediaId in ids) {
+                mc.removeMediaItem(i)
+            }
+        }
+        ids.forEach { trackRegistry.remove(it) }
+        syncFromController()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        withController { mc ->
+            mc.setPlaybackSpeed(clamped)
+            _state.update { it.copy(playbackSpeed = clamped) }
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepAtEndOfTrack = false
+        if (minutes == null || minutes <= 0) {
+            sleepRemainingMs = null
+            _state.update { it.copy(sleepRemainingMs = null, sleepAtEndOfTrack = false) }
             return
         }
-        mc.addMediaItem(track.toMediaItem())
-        syncFromController()
+        sleepRemainingMs = minutes * 60_000L
+        _state.update { it.copy(sleepRemainingMs = sleepRemainingMs, sleepAtEndOfTrack = false) }
+        sleepJob = scope.launch {
+            while (isActive) {
+                val rem = sleepRemainingMs ?: break
+                if (rem <= 1_000L) {
+                    val mc = controller
+                    if (mc != null && mc.isPlaying) {
+                        val originalVol = mc.volume
+                        for (step in 4 downTo 1) {
+                            mc.volume = (originalVol * (step / 5f)).coerceIn(0f, 1f)
+                            delay(250L)
+                        }
+                        mc.pause()
+                        mc.volume = originalVol
+                    }
+                    sleepRemainingMs = null
+                    _state.update { it.copy(sleepRemainingMs = null, sleepAtEndOfTrack = false) }
+                    _sleepFinished.tryEmit(Unit)
+                    break
+                }
+                delay(1_000L)
+                sleepRemainingMs = (rem - 1_000L).coerceAtLeast(0L)
+                _state.update { it.copy(sleepRemainingMs = sleepRemainingMs) }
+            }
+        }
+    }
+
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepRemainingMs = null
+        sleepAtEndOfTrack = enabled
+        _state.update { it.copy(sleepRemainingMs = null, sleepAtEndOfTrack = enabled) }
+    }
+
+    fun cancelSleepTimer(notify: Boolean = false) {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepRemainingMs = null
+        sleepAtEndOfTrack = false
+        _state.update { it.copy(sleepRemainingMs = null, sleepAtEndOfTrack = false) }
+        if (notify) _sleepFinished.tryEmit(Unit)
     }
 
     fun removeFromQueue(index: Int) {
@@ -365,11 +490,14 @@ class PlaybackController(
         val current = queue.getOrNull(currentIdx)
         val duration = mc.duration.takeIf { it > 0L } ?: current?.durationMs ?: 0L
 
+        val isBuffering = mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady
         _state.value = PlaybackUiState(
             currentTrack = current,
             queue = queue,
             currentIndex = currentIdx,
             isPlaying = mc.isPlaying,
+            isBuffering = isBuffering,
+            playWhenReady = mc.playWhenReady,
             positionMs = mc.currentPosition.coerceAtLeast(0L),
             durationMs = duration,
             shuffleEnabled = mc.shuffleModeEnabled,
@@ -378,7 +506,20 @@ class PlaybackController(
                 Player.REPEAT_MODE_ONE -> RepeatMode.ONE
                 else -> RepeatMode.OFF
             },
+            playbackSpeed = mc.playbackParameters.speed,
+            sleepRemainingMs = sleepRemainingMs,
+            sleepAtEndOfTrack = sleepAtEndOfTrack,
             isConnected = true,
+        )
+        diagnostics.updateControllerState(
+            connected = true,
+            playbackState = mc.playbackState,
+            playWhenReady = mc.playWhenReady,
+            isPlaying = mc.isPlaying,
+            mediaItemCount = count,
+            currentIndex = currentIdx,
+            positionMs = mc.currentPosition,
+            durationMs = duration,
         )
     }
 
@@ -410,7 +551,7 @@ class PlaybackController(
     }
 
     private fun MediaItem.toAudioTrack(): AudioTrack {
-        trackById[mediaId]?.let { return it }
+        trackRegistry[mediaId]?.let { return it }
         val extras = mediaMetadata.extras
         return AudioTrack(
             id = mediaId,

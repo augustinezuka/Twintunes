@@ -79,10 +79,11 @@ class MediaStoreRepository(private val context: Context) {
 
                     val volumeUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && volumeCol >= 0) {
                         val volumeName = cursor.getString(volumeCol)
-                        if (!volumeName.isNullOrBlank()) {
-                            MediaStore.Audio.Media.getContentUri(volumeName)
-                        } else {
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                        when {
+                            volumeName.isNullOrBlank() ||
+                                volumeName == MediaStore.VOLUME_EXTERNAL_PRIMARY ->
+                                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                            else -> MediaStore.Audio.Media.getContentUri(volumeName)
                         }
                     } else {
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
@@ -114,6 +115,43 @@ class MediaStoreRepository(private val context: Context) {
             }
         }
         tracks
+    }
+
+    suspend fun queryFileSizeBytes(uri: Uri): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (col >= 0 && !cursor.isNull(col)) cursor.getLong(col).takeIf { it > 0L } else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun deleteLegacyDeviceTracks(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        for (uri in uris) {
+            val count = runCatching { context.contentResolver.delete(uri, null, null) }.getOrDefault(0)
+            if (count > 0) deleted += count
+        }
+        deleted
+    }
+
+    fun releaseSafReadPermission(uriString: String) {
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                Uri.parse(uriString),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
     }
 
     suspend fun extractImportedTrack(uri: Uri): ImportedTrackEntity? = withContext(Dispatchers.IO) {

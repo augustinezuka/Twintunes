@@ -121,5 +121,104 @@
     <string name="imported_tracks_count">Added %1$d audio file(s)</string>
     <string name="playback_error_generic">Couldn\'t play this track: %1$s</string>
     <string name="playback_error_unknown">unsupported or inaccessible audio file</string>
+
+    <!-- Secret Developer Diagnostics -->
+    <string name="dev_title">Developer diagnostics</string>
+    <string name="dev_subtitle">Playback pipeline &amp; test audio</string>
+    <string name="dev_test_track_title">Test Chime (A–C#–E–A)</string>
+    <string name="dev_test_track_artist">Resonance Diagnostics</string>
+    <string name="dev_test_track_album">Internal Test Audio</string>
+    <string name="dev_play_via_player">Play test audio (App Player)</string>
+    <string name="dev_play_direct_tone">Play direct tone (Bypass Media3)</string>
+    <string name="dev_stop_direct_tone">Stop direct tone</string>
+    <string name="dev_stop_player">Stop</string>
+    <string name="dev_refresh">Refresh</string>
+    <string name="dev_copy_report">Copy report</string>
+    <string name="dev_clear_log">Clear</string>
+    <string name="dev_report_copied">Diagnostics report copied</string>
+    <string name="dev_section_status">Live state</string>
+    <string name="dev_section_last_error">Last error</string>
+    <string name="dev_section_logs">Event log</string>
+    <string name="dev_no_errors">No errors recorded</string>
+    <string name="dev_no_logs">No events yet. Play a track or test audio.</string>
+    <string name="dev_volume_muted_warning">Media volume is 0 (muted)</string>
+    <string name="dev_label_controller">Controller</string>
+    <string name="dev_label_state">State</string>
+    <string name="dev_label_playing">Playing</string>
+    <string name="dev_label_queue">Queue</string>
+    <string name="dev_label_volume">Media vol</string>
+    <string name="dev_label_output">Output</string>
+    <string name="dev_label_resolved_uri">Service URI</string>
+    <string name="dev_status_connected">Connected</string>
+    <string name="dev_status_disconnected">Disconnected</string>
+    <string name="dev_status_none">None</string>
+    <string name="dev_unlocked_toast">Developer options unlocked</string>
+
+    <!-- Multi-select & Batch Actions -->
+    <string name="action_select">Select</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_deselect_all">Clear</string>
+    <string name="selected_count">%1$d selected</string>
+    <string name="action_play_selected">Play</string>
+    <string name="action_shuffle_selected">Shuffle</string>
+    <string name="action_queue_selected">Queue</string>
+    <string name="action_playlist_selected">Playlist</string>
+    <string name="added_multiple_to_queue">Added %1$d tracks to queue</string>
+    <string name="added_multiple_to_playlist">Added %1$d tracks to %2$s</string>
+
+    <!-- Delete Audio Files -->
+    <string name="action_delete_audio">Delete</string>
+    <string name="delete_track_title">Delete audio file?</string>
+    <string name="delete_tracks_title">Delete %1$d audio files?</string>
+    <string name="delete_imported_body">This removes \"%1$s\" from Resonance. The original file stays wherever you picked it from.</string>
+    <string name="delete_device_body">Android will ask you to confirm permanently deleting \"%1$s\" from your phone.</string>
+    <string name="delete_mixed_body">%1$d device file(s) will be deleted from your phone (Android will confirm) and %2$d imported item(s) will be removed from Resonance.</string>
+    <string name="delete_multiple_imported_body">Remove %1$d imported tracks from Resonance? Original files stay untouched.</string>
+    <string name="delete_multiple_device_body">Android will ask you to confirm permanently deleting %1$d audio files from your phone.</string>
+    <string name="deleted_tracks_count">Deleted %1$d track(s)</string>
+    <string name="removed_imported_count">Removed %1$d imported track(s)</string>
+    <string name="delete_cancelled">Deletion cancelled</string>
+    <string name="delete_failed">Could not delete file(s)</string>
+
+    <!-- Favorites & Filters -->
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_empty">No favorites yet. Tap the heart on any song to save it here.</string>
+    <string name="action_favorite">Add to favorites</string>
+    <string name="action_unfavorite">Remove from favorites</string>
+    <string name="added_to_favorites">Added to favorites</string>
+    <string name="removed_from_favorites">Removed from favorites</string>
+    <string name="filter_all">All</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_imported">Imported</string>
+    <string name="sort_album">Album</string>
+
+    <!-- Sleep Timer & Playback Speed -->
+    <string name="sleep_timer_title">Sleep timer</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_minutes">%1$d min</string>
+    <string name="sleep_timer_end_of_track">End of current track</string>
+    <string name="sleep_timer_set">Sleep timer set for %1$d min</string>
+    <string name="sleep_timer_set_track">Playback will pause after this track</string>
+    <string name="sleep_timer_cancelled">Sleep timer turned off</string>
+    <string name="sleep_timer_done">Sleep timer paused playback</string>
+    <string name="playback_speed_title">Playback speed</string>
+    <string name="playback_speed_label">%1$s×</string>
+
+    <!-- Track Details & Sharing -->
+    <string name="action_track_info">Song details</string>
+    <string name="action_share_audio">Share audio</string>
+    <string name="info_title">Title</string>
+    <string name="info_artist">Artist</string>
+    <string name="info_album">Album</string>
+    <string name="info_duration">Duration</string>
+    <string name="info_format">Format</string>
+    <string name="info_size">File size</string>
+    <string name="info_source">Source</string>
+    <string name="info_source_device">Device storage</string>
+    <string name="info_source_imported">Imported file</string>
+    <string name="info_unknown">Unknown</string>
+    <string name="action_remove">Remove</string>
+    <string name="dev_label_suppression">Suppression</string>
+    <string name="dev_label_registry">Registry</string>
 </resources>
 
